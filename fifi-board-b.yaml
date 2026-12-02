@@ -1,0 +1,729 @@
+# =============================================================================
+#  FIFI THE CAMPER — BOARD B  (electrical cabinet)
+# -----------------------------------------------------------------------------
+#  Hardware : GBKDQQ LC-Relay-ESP-8R-D5, PCB marked "ESP32_Relay_X8 (303E32DC810)"
+#             ESP32-32E N4 module (4 MB flash, no PSRAM) -> board: esp32dev
+#  Sensors  : BME280 + MPU6050 (shared remote perf board, same I2C bus)
+#             Votronic FL fresh-water tank sensor (35 l usable: full calibration point, 8 Nov 2026)
+#  Fan      : Noctua NF-A12x25 PWM (12 V, 4-pin)
+#
+#  PIN MAP
+#  -------------------------------------------------------------------------
+#  GPIO32  Relay 1   Water Pump (switches the automotive relay coil)
+#                    max 30 s per switch-on; blocked below 5 % fresh tank (NOTE 6)
+#  GPIO33  Relay 2   Spare (Garage Light moved to Board A, 1 Nov 2026)
+#  GPIO25  Relay 3   Cabinet fan +12 V supply (Noctua YELLOW wire)
+#  GPIO26  Relay 4   Diesel heater OFF: dry contact across the spare remote's
+#                    Off button (upper-left switch, YELLOW wire to NO,
+#                    BROWN common to COM) - momentary "press" only
+#  GPIO27  Relay 5   Diesel heater ON: dry contact across the remote's On button
+#                    (upper-right switch, RED wire to NO, BROWN common to COM,
+#                    R4/R5 COMs linked). Never connect R4/R5 to the 12 V chain.
+#  GPIO14  Relay 6   Spare
+#  GPIO12  Relay 7   Spare  (ESP32 strapping pin - keep this relay spare)
+#  GPIO13  Relay 8   Spare
+#  GPIO16  I2C SDA   BME280 (0x76 assumed) + MPU6050 (0x68)
+#  GPIO17  I2C SCL   BME280 + MPU6050
+#  GPIO19  PWM out   Noctua BLUE wire (PWM, 25 kHz)
+#  GPIO18  Input     Noctua GREEN wire (tacho) - 10 k pull-up to 3V3
+#          (G18/G19 swapped in software 1 Nov 2026 to match the actual wiring:
+#           blue goes to the 7th module pad up = GPIO19, green to the 6th = GPIO18)
+#  GPIO34  ADC1      Votronic FL signal (0.25-1.7 V, no divider needed):
+#                    signal--R2 10k--+--R3 100k--GND
+#                                    +--C1 10uF (+ to junction)--GND
+#                                    +-- GPIO34
+#  Noctua BLACK wire -> GND (common ground with the board)
+#  -------------------------------------------------------------------------
+#  NOTE 1  Relays are ACTIVE-HIGH. Relay 1 = GPIO32 and Relay 2 = GPIO33 are
+#          confirmed on the bench; Relays 3-8 follow the PCB traces - verify
+#          each on the bench (loads disconnected) and swap GPIOs if needed.
+#  NOTE 2  I2C scan is on: the log shows the BME280 address on first boot.
+#  NOTE 3  Fresh tank is calibrated in HA ("Fresh Tank Calibrate Empty / Full").
+#          R2 10k limits the current into GPIO34 if the signal wire ever touches
+#          14.4 V; R3 100k holds it at 0 V if the sensor is unplugged.
+#          ADC factor = (10k + 100k) / 100k = 1.1 (revised 15 Oct 2026).
+#  NOTE 4  MPU6050 orientation (check again after fitting the new 165x160 mm
+#          case, 29 Oct 2026): housing mounted vertically, chip face pointing
+#          to the FRONT of the van. Axes (bench-tested): Z = forward, -X = up, Y = left.
+#          If the readings are swapped/inverted, edit the level_* substitutions.
+#  NOTE 5  The MPU6050 is only read while "Levelling Active" is ON (switched by
+#          HA when the levelling screen is open; auto-off after 15 min).
+#  NOTE 6  Water pump (2 Dec 2026): switches itself off 30 s after every
+#          switch-on (enough to fill a kettle), and will not run while the
+#          fresh tank reads below 5 % (also stops it if the level drops below
+#          5 % while running). If the tank sensor fails (no reading) the pump
+#          is still allowed, limited by the 30 s timer.
+#          The toilet has its own flush tank and pump (not on this board).
+#  NOTE 7  Bluetooth proxy (2 Dec 2026): Board B relays the BMS and Renogy
+#          Bluetooth data to Home Assistant over Wi-Fi, so the Pi's own
+#          Bluetooth is no longer needed. Arduino framework kept (no
+#          framework change = normal OTA). If the board becomes unstable,
+#          delete the esp32_ble_tracker and bluetooth_proxy blocks and reflash.
+# =============================================================================
+
+substitutions:
+  device_name: fifi-board-b
+  friendly: Fifi Board B
+  # MPU6050 axis mapping -> van frame (use ax / ay / az, prefix "-" to invert)
+  level_fwd: "az"     # axis pointing to the front of the van
+  level_left: "-ax"    # axis pointing to the left (driver's side, LHD) of the van
+  level_up: "ay"     # axis pointing up (bench test: X points down)
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly}
+  comment: "Electrical cabinet: pump, fan, heater on/off, levelling, fresh tank, BT proxy"
+  on_boot:
+    priority: -100
+    then:
+      - script.execute: fan_logic
+
+esp32:
+  board: esp32dev
+  framework:
+    type: arduino            # same framework as the firmware already on the board
+
+logger:
+
+api:
+  encryption:
+    key: !secret api_key_board_b
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  networks:
+    - ssid: !secret wifi_ssid_primary        # FiFi's WiFi
+      password: !secret wifi_password_primary
+      priority: 10
+    - ssid: !secret wifi_ssid_fallback       # Home WiFi
+      password: !secret wifi_password_fallback
+      priority: 1
+  ap:                                        # fallback hotspot if neither is found
+    ssid: "Fifi Board B Fallback"
+    password: !secret ap_password
+
+captive_portal:
+
+# Bluetooth proxy for the BMS and Renogy (see NOTE 7)
+esp32_ble_tracker:
+  scan_parameters:
+    interval: 1100ms
+    window: 1100ms
+    active: true
+
+bluetooth_proxy:
+  active: true
+
+i2c:
+  sda: GPIO16
+  scl: GPIO17
+  scan: true
+
+globals:
+  - id: raw_pitch
+    type: float
+    initial_value: "NAN"
+  - id: raw_roll
+    type: float
+    initial_value: "NAN"
+  - id: fan_running
+    type: bool
+    initial_value: "false"
+
+output:
+  - platform: ledc
+    id: fan_pwm
+    pin: GPIO19
+    frequency: 25000 Hz          # Noctua/Intel 4-pin PWM spec
+
+# ----------------------------------------------------------------------------- Relays
+switch:
+  - platform: gpio
+    pin: GPIO32
+    id: relay_pump
+    name: Water Pump
+    icon: mdi:water-pump
+    restore_mode: ALWAYS_OFF
+    on_turn_on:
+      - if:
+          condition:
+            lambda: |-
+              float l = id(fresh_level).state;
+              return !isnan(l) && l < 5.0f;
+          then:
+            - logger.log: "Water pump blocked: fresh tank below 5 %"
+            - switch.turn_off: relay_pump
+          else:
+            - script.execute: pump_timer
+    on_turn_off:
+      - script.stop: pump_timer
+
+  - platform: gpio
+    pin: GPIO33
+    name: Spare Relay 2           # was Garage Light (moved to Board A)
+    disabled_by_default: true
+    restore_mode: ALWAYS_OFF
+
+  - platform: gpio
+    pin: GPIO25
+    id: relay_fan
+    name: Cabinet Fan Power
+    internal: true               # driven by fan_logic only
+    restore_mode: ALWAYS_OFF
+
+  - platform: gpio
+    pin: GPIO26
+    id: relay_heater_off
+    name: Heater Off Contact
+    internal: true               # only ever pulsed by the heater_off_press script
+    restore_mode: ALWAYS_OFF
+
+  - platform: gpio
+    pin: GPIO27
+    id: relay_heater_on
+    name: Heater On Contact
+    internal: true               # only ever pulsed by the heater_on_press script
+    restore_mode: ALWAYS_OFF
+
+  # Levelling on/off (HA turns this on when the levelling screen is open)
+  - platform: template
+    id: levelling_active
+    name: Levelling Active
+    icon: mdi:angle-acute
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    turn_on_action:
+      - script.execute: levelling_timeout
+    turn_off_action:
+      - script.stop: levelling_timeout
+      - lambda: |-
+          id(van_pitch).publish_state(NAN);
+          id(van_roll).publish_state(NAN);
+          id(level_status).publish_state("Inactive");
+
+  # Spare relays - hidden in HA by default, handy for the bench relay-order test
+  - platform: gpio
+    pin: GPIO14
+    name: Spare Relay 6
+    disabled_by_default: true
+    restore_mode: ALWAYS_OFF
+  - platform: gpio
+    pin: GPIO12
+    name: Spare Relay 7
+    disabled_by_default: true
+    restore_mode: ALWAYS_OFF
+  - platform: gpio
+    pin: GPIO13
+    name: Spare Relay 8
+    disabled_by_default: true
+    restore_mode: ALWAYS_OFF
+
+# ----------------------------------------------------------------------------- Selects
+select:
+  - platform: template
+    id: fan_mode
+    name: Cabinet Fan Mode
+    icon: mdi:fan-auto
+    options: ["Auto", "Manual", "Off"]
+    initial_option: "Auto"
+    optimistic: true
+    restore_value: true
+    on_value:
+      - script.execute: fan_logic
+
+# ----------------------------------------------------------------------------- Settings
+number:
+  # Fan curve: off below (start - hysteresis), min speed at start temp,
+  # ramping linearly to 100 % at full-speed temp.
+  - platform: template
+    id: fan_start_temp
+    name: Fan Start Temperature
+    unit_of_measurement: "°C"
+    min_value: 20
+    max_value: 50
+    step: 0.5
+    initial_value: 35
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    on_value: [script.execute: fan_logic]
+  - platform: template
+    id: fan_full_temp
+    name: Fan Full-Speed Temperature
+    unit_of_measurement: "°C"
+    min_value: 25
+    max_value: 60
+    step: 0.5
+    initial_value: 45
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    on_value: [script.execute: fan_logic]
+  - platform: template
+    id: fan_hysteresis
+    name: Fan Hysteresis
+    unit_of_measurement: "°C"
+    min_value: 1
+    max_value: 10
+    step: 0.5
+    initial_value: 3
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    on_value: [script.execute: fan_logic]
+  - platform: template
+    id: fan_min_speed
+    name: Fan Minimum Speed
+    unit_of_measurement: "%"
+    min_value: 20
+    max_value: 100
+    step: 5
+    initial_value: 25
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    on_value: [script.execute: fan_logic]
+  - platform: template
+    id: fan_manual_speed
+    name: Fan Manual Speed
+    icon: mdi:fan
+    unit_of_measurement: "%"
+    min_value: 0
+    max_value: 100
+    step: 5
+    initial_value: 50
+    optimistic: true
+    restore_value: true
+    on_value: [script.execute: fan_logic]
+
+  # Heater button press length (some panels need a long press)
+  - platform: template
+    id: heater_press_ms
+    name: Heater Button Press Time
+    unit_of_measurement: ms
+    min_value: 200
+    max_value: 5000
+    step: 100
+    initial_value: 1000
+    optimistic: true
+    restore_value: true
+    entity_category: config
+
+  # Levelling
+  - platform: template
+    id: pitch_offset
+    name: Level Pitch Offset
+    unit_of_measurement: "°"
+    min_value: -20
+    max_value: 20
+    step: 0.01
+    initial_value: 0
+    optimistic: true
+    restore_value: true
+    mode: box
+    entity_category: config
+  - platform: template
+    id: roll_offset
+    name: Level Roll Offset
+    unit_of_measurement: "°"
+    min_value: -20
+    max_value: 20
+    step: 0.01
+    initial_value: 0
+    optimistic: true
+    restore_value: true
+    mode: box
+    entity_category: config
+  - platform: template
+    id: level_tolerance
+    name: Level Tolerance
+    unit_of_measurement: "°"
+    min_value: 0.1
+    max_value: 3
+    step: 0.1
+    initial_value: 0.5
+    optimistic: true
+    restore_value: true
+    entity_category: config
+  - platform: template
+    id: wheelbase_mm
+    name: Wheelbase
+    unit_of_measurement: mm
+    min_value: 2000
+    max_value: 5000
+    step: 1
+    initial_value: 3450         # Fiat Ducato L2
+    optimistic: true
+    restore_value: true
+    mode: box
+    entity_category: config
+  - platform: template
+    id: track_mm
+    name: Track Width
+    unit_of_measurement: mm
+    min_value: 1200
+    max_value: 2200
+    step: 1
+    initial_value: 1770
+    optimistic: true
+    restore_value: true
+    mode: box
+    entity_category: config
+
+  # Fresh tank calibration (voltage at the sensor, after divider correction)
+  - platform: template
+    id: fresh_empty_v
+    name: Fresh Tank Empty Voltage
+    unit_of_measurement: V
+    min_value: 0
+    max_value: 15
+    step: 0.001
+    initial_value: 0.0
+    optimistic: true
+    restore_value: true
+    mode: box
+    entity_category: config
+  - platform: template
+    id: fresh_full_v
+    name: Fresh Tank Full Voltage
+    unit_of_measurement: V
+    min_value: 0
+    max_value: 15
+    step: 0.001
+    initial_value: 10.0
+    optimistic: true
+    restore_value: true
+    mode: box
+    entity_category: config
+
+# ----------------------------------------------------------------------------- Buttons
+button:
+  - platform: template
+    name: Heater On
+    icon: mdi:radiator
+    on_press:
+      - script.execute: heater_on_press
+
+  - platform: template
+    name: Heater Off
+    icon: mdi:radiator-off
+    on_press:
+      - script.execute: heater_off_press
+
+  - platform: template
+    name: Calibrate Level Here
+    icon: mdi:target
+    entity_category: config
+    on_press:
+      - if:
+          condition:
+            lambda: "return !isnan(id(raw_pitch)) && !isnan(id(raw_roll));"
+          then:
+            - number.set:
+                id: pitch_offset
+                value: !lambda "return id(raw_pitch);"
+            - number.set:
+                id: roll_offset
+                value: !lambda "return id(raw_roll);"
+          else:
+            - logger.log: "Turn on 'Levelling Active' before calibrating"
+
+  - platform: template
+    name: Fresh Tank Calibrate Empty
+    icon: mdi:water-outline
+    entity_category: config
+    on_press:
+      - number.set:
+          id: fresh_empty_v
+          value: !lambda "return id(fresh_raw_v).state;"
+  - platform: template
+    name: Fresh Tank Calibrate Full
+    icon: mdi:water
+    entity_category: config
+    on_press:
+      - number.set:
+          id: fresh_full_v
+          value: !lambda "return id(fresh_raw_v).state;"
+
+  - platform: restart
+    name: Restart
+
+  # Clears Wi-Fi details saved via the fallback hotspot and all saved settings
+  - platform: factory_reset
+    name: Factory Reset
+    entity_category: config
+    disabled_by_default: true
+
+# ----------------------------------------------------------------------------- Scripts
+script:
+  # Momentary presses on the spare remote's On / Off buttons (never cuts heater
+  # power, so the heater always completes its own cool-down cycle).
+  # Each press first releases the other button, so both are never "pressed".
+  - id: heater_on_press
+    mode: single
+    then:
+      - script.stop: heater_off_press
+      - switch.turn_off: relay_heater_off
+      - switch.turn_on: relay_heater_on
+      - delay: !lambda "return (uint32_t) id(heater_press_ms).state;"
+      - switch.turn_off: relay_heater_on
+
+  - id: heater_off_press
+    mode: single
+    then:
+      - script.stop: heater_on_press
+      - switch.turn_off: relay_heater_on
+      - switch.turn_on: relay_heater_off
+      - delay: !lambda "return (uint32_t) id(heater_press_ms).state;"
+      - switch.turn_off: relay_heater_off
+
+  # Fan controller
+  - id: fan_logic
+    mode: restart
+    then:
+      - lambda: |-
+          auto idx = id(fan_mode).active_index();
+          size_t mode = idx.has_value() ? *idx : 0;     // 0 Auto, 1 Manual, 2 Off
+          float speed = 0.0f;                           // 0..100 %
+          float t = id(cabinet_temp).state;
+
+          if (mode == 2) {
+            speed = 0;
+          } else if (mode == 1) {
+            speed = id(fan_manual_speed).state;
+          } else if (isnan(t)) {
+            speed = 100;                                // sensor lost -> fail safe
+          } else {
+            float start = id(fan_start_temp).state;
+            float full  = std::max(id(fan_full_temp).state, start + 1.0f);
+            float minsp = id(fan_min_speed).state;
+            if (t >= start) id(fan_running) = true;
+            else if (t <= start - id(fan_hysteresis).state) id(fan_running) = false;
+            if (id(fan_running)) {
+              float frac = (t - start) / (full - start);
+              frac = std::max(0.0f, std::min(1.0f, frac));
+              speed = minsp + frac * (100.0f - minsp);
+            }
+          }
+
+          if (speed > 0.5f) {
+            id(fan_pwm).set_level(speed / 100.0f);
+            if (!id(relay_fan).state) id(relay_fan).turn_on();
+          } else {
+            if (id(relay_fan).state) id(relay_fan).turn_off();
+            id(fan_pwm).set_level(0);
+          }
+          id(fan_speed_pct).publish_state(speed);
+
+  # Water pump: maximum 30 s per switch-on (see NOTE 6)
+  - id: pump_timer
+    mode: restart
+    then:
+      - delay: 30s
+      - switch.turn_off: relay_pump
+
+  - id: levelling_timeout
+    mode: restart
+    then:
+      - delay: 15min
+      - switch.turn_off: levelling_active
+
+# ----------------------------------------------------------------------------- Polling
+interval:
+  - interval: 250ms
+    then:
+      - if:
+          condition:
+            switch.is_on: levelling_active
+          then:
+            - component.update: mpu
+  - interval: 60s
+    then:
+      - script.execute: fan_logic
+
+# ----------------------------------------------------------------------------- Sensors
+sensor:
+  # Electrical cabinet climate
+  - platform: bme280_i2c
+    address: 0x76
+    update_interval: 15s
+    temperature:
+      id: cabinet_temp
+      name: Cabinet Temperature
+      on_value:
+        - script.execute: fan_logic
+    pressure:
+      id: cabinet_pressure
+      name: Cabinet Pressure
+      entity_category: diagnostic
+    humidity:
+      id: cabinet_humidity
+      name: Cabinet Humidity
+
+  # Fan feedback
+  - platform: template
+    id: fan_speed_pct
+    name: Cabinet Fan Speed Setpoint
+    icon: mdi:fan
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    update_interval: never
+  - platform: pulse_counter
+    pin:
+      number: GPIO18
+      mode:
+        input: true
+        pullup: true
+    name: Cabinet Fan RPM
+    icon: mdi:fan
+    unit_of_measurement: RPM
+    accuracy_decimals: 0
+    update_interval: 10s
+    filters:
+      - multiply: 0.5            # Noctua: 2 pulses per revolution
+
+  # Levelling (MPU6050 is only polled while Levelling Active is on)
+  - platform: mpu6050
+    id: mpu
+    address: 0x68
+    update_interval: never
+    accel_x:
+      id: acc_x
+      internal: true
+    accel_y:
+      id: acc_y
+      internal: true
+    accel_z:
+      id: acc_z
+      internal: true
+      on_value:
+        - lambda: |-
+            float ax = id(acc_x).state, ay = id(acc_y).state, az = id(acc_z).state;
+            if (isnan(ax) || isnan(ay) || isnan(az)) return;
+            float fwd = ${level_fwd}, left = ${level_left}, up = ${level_up};
+            const float R2D = 57.2957795f;
+            // + pitch = front higher than rear, + roll = left higher than right
+            float p = atan2f(fwd, sqrtf(left * left + up * up)) * R2D;
+            float r = atan2f(left, up) * R2D;
+            id(raw_pitch) = p;
+            id(raw_roll) = r;
+            id(van_pitch).publish_state(p - id(pitch_offset).state);
+            id(van_roll).publish_state(r - id(roll_offset).state);
+
+  - platform: template
+    id: van_pitch
+    name: Van Pitch (Front-Back)
+    icon: mdi:axis-y-rotate-clockwise
+    unit_of_measurement: "°"
+    accuracy_decimals: 1
+    update_interval: never
+    filters:
+      - sliding_window_moving_average:
+          window_size: 20
+          send_every: 4
+  - platform: template
+    id: van_roll
+    name: Van Roll (Left-Right)
+    icon: mdi:axis-x-rotate-clockwise
+    unit_of_measurement: "°"
+    accuracy_decimals: 1
+    update_interval: never
+    filters:
+      - sliding_window_moving_average:
+          window_size: 20
+          send_every: 4
+    on_value:
+      - lambda: |-
+          float p = id(van_pitch).state, r = x;
+          if (isnan(p) || isnan(r)) return;
+          float tol = id(level_tolerance).state;
+          const float D2R = 0.01745329f;
+          // Beyond 10 deg the cm advice is meaningless (sensor not mounted / not calibrated)
+          if (fabsf(p) > 10.0f || fabsf(r) > 10.0f) {
+            char big[64];
+            snprintf(big, sizeof(big), "Out of range: pitch %.1f deg, roll %.1f deg", p, r);
+            id(level_status).publish_state(big);
+            return;
+          }
+          std::string out;
+          char buf[48];
+          if (fabsf(p) > tol) {
+            float cm = fabsf(tanf(p * D2R)) * id(wheelbase_mm).state / 10.0f;
+            snprintf(buf, sizeof(buf), "Raise %s %.1f cm", p < 0 ? "FRONT" : "REAR", cm);
+            out += buf;
+          }
+          if (fabsf(r) > tol) {
+            float cm = fabsf(tanf(r * D2R)) * id(track_mm).state / 10.0f;
+            snprintf(buf, sizeof(buf), "%sRaise %s %.1f cm", out.empty() ? "" : " | ",
+                     r < 0 ? "LEFT" : "RIGHT", cm);
+            out += buf;
+          }
+          if (out.empty()) out = "Level";
+          id(level_status).publish_state(out);
+
+  # Fresh water tank (Votronic FL)
+  - platform: adc
+    pin: GPIO34
+    id: fresh_raw_v
+    name: Fresh Tank Sensor Voltage
+    attenuation: 12db
+    update_interval: 5s
+    accuracy_decimals: 2
+    entity_category: diagnostic
+    filters:
+      - multiply: 1.1            # (10k + 100k) / 100k -> real sensor voltage
+      - median:
+          window_size: 7
+          send_every: 2
+    on_value:
+      - component.update: fresh_level
+  - platform: template
+    id: fresh_level
+    name: Fresh Water Level
+    icon: mdi:water
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+    on_value:
+      - if:
+          condition:
+            lambda: "return !isnan(x) && x < 5.0f && id(relay_pump).state;"
+          then:
+            - logger.log: "Water pump stopped: fresh tank below 5 %"
+            - switch.turn_off: relay_pump
+    lambda: |-
+      float v = id(fresh_raw_v).state;
+      float e = id(fresh_empty_v).state;
+      float f = id(fresh_full_v).state;
+      if (isnan(v) || fabsf(f - e) < 0.1f) return NAN;
+      float pct = (v - e) / (f - e) * 100.0f;
+      return std::max(0.0f, std::min(100.0f, pct));
+  - platform: template
+    name: Fresh Water Volume
+    icon: mdi:cup-water
+    unit_of_measurement: L
+    device_class: volume
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: |-
+      float pct = id(fresh_level).state;
+      return isnan(pct) ? NAN : pct * 35.0f / 100.0f;   // 35 l usable (Full point)
+
+  # Diagnostics
+  - platform: wifi_signal
+    name: WiFi Signal
+    update_interval: 60s
+  - platform: uptime
+    name: Uptime
+
+text_sensor:
+  - platform: template
+    id: level_status
+    name: Level Status
+    icon: mdi:car-brake-parking
+    update_interval: never

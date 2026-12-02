@@ -1,0 +1,235 @@
+title: Fifi Panel
+views:
+  - title: Home
+    path: panel
+    icon: mdi:home
+    type: panel
+    cards:
+      - type: custom:fifi-tiles-card
+        active: Home
+        nav:
+          - name: Home
+            icon: mdi:home
+            path: /fifi-panel/panel
+          - name: Status
+            icon: mdi:thermometer
+            path: /fifi-panel/status
+          - name: Power
+            icon: mdi:battery-charging
+            path: /fifi-panel/power
+          - name: Level
+            icon: mdi:car-brake-parking
+            path: /fifi-panel/level
+        columns: 4
+        vertical: true
+        tiles:
+          - entity: switch.fifi_board_b_living_area_external_light
+            name: External
+            icon: mdi:outdoor-lamp
+            color: amber
+          - entity: switch.fifi_fifi_board_a_internal_spot_lights
+            name: Spots
+            icon: mdi:ceiling-light-multiple
+            color: amber
+          - entity: switch.fifi_fifi_board_a_internal_strip_lights
+            name: Strips
+            icon: mdi:led-strip-variant
+            color: amber
+          - entity: switch.fifi_fifi_board_a_garage_light
+            name: Garage
+            icon: mdi:lightbulb
+            color: amber
+          - entity: switch.fifi_fifi_board_a_google_tv
+            name: TV
+            icon: mdi:television
+            color: blue
+          - entity: switch.fifi_fifi_board_a_echo_dot
+            name: Echo
+            icon: mdi:speaker
+            color: blue
+          - entity: button.fifi_fifi_board_b_heater_on
+            name: Heater
+            value: 'ON'
+            icon: mdi:radiator
+            color: deep-orange
+          - entity: button.fifi_fifi_board_b_heater_off
+            name: Heater
+            value: 'OFF'
+            icon: mdi:radiator-off
+            color: deep-orange
+  - title: Status
+    path: status
+    icon: mdi:thermometer
+    type: panel
+    cards:
+      - type: custom:fifi-tiles-card
+        active: Status
+        nav:
+          - name: Home
+            icon: mdi:home
+            path: /fifi-panel/panel
+          - name: Status
+            icon: mdi:thermometer
+            path: /fifi-panel/status
+          - name: Power
+            icon: mdi:battery-charging
+            path: /fifi-panel/power
+          - name: Level
+            icon: mdi:car-brake-parking
+            path: /fifi-panel/level
+        columns: 4
+        vertical: true
+        tiles:
+          - entity: sensor.fifi_fifi_board_a_cabin_temperature
+            name: Cabin
+            icon: mdi:thermometer
+            color: red
+            decimals: 0
+            secondary_entity: sensor.fifi_board_b_living_area_cabin_humidity
+            secondary_decimals: 0
+            secondary_prefix: 'RH '
+          - entity: sensor.fifi_fifi_board_a_altitude
+            name: Altitude
+            icon: mdi:image-filter-hdr
+            color: brown
+            decimals: 0
+            secondary_entity: sensor.fifi_board_b_living_area_cabin_pressure
+            secondary_decimals: 0
+          - entity: sensor.fifi_fifi_board_b_cabinet_temperature
+            name: Cabinet
+            icon: mdi:thermometer
+            color: deep-orange
+            decimals: 0
+            warn_above: 40
+          - entity: sensor.fifi_fifi_board_b_cabinet_fan_speed_setpoint
+            name: Fan
+            icon: mdi:fan
+            color: cyan
+            decimals: 0
+            active_above: 0
+            secondary_entity: select.fifi_fifi_board_b_cabinet_fan_mode
+          - entity: sensor.belluna_fridge_fridge_temperature
+            name: Fridge
+            icon: mdi:fridge-outline
+            color: cyan
+            decimals: 0
+            always_coloured: true
+            warn_above: 8
+            secondary_entity: number.belluna_fridge_fridge_set_temperature
+            secondary_decimals: 0
+            secondary_prefix: 'Set '
+          - entity: sensor.belluna_fridge_freezer_temperature
+            name: Freezer
+            icon: mdi:snowflake
+            color: blue
+            decimals: 0
+            always_coloured: true
+            secondary_entity: number.belluna_fridge_freezer_set_temperature
+            secondary_decimals: 0
+            secondary_prefix: 'Set '
+          - entity: switch.belluna_fridge_two_zone
+            name: Two zone
+            icon: mdi:fridge-variant-outline
+            color: blue
+            span: 2
+  - title: Power & water
+    path: power
+    icon: mdi:battery-charging
+    type: panel
+    cards:
+      - type: custom:fifi-tiles-card
+        active: Power
+        nav:
+          - name: Home
+            icon: mdi:home
+            path: /fifi-panel/panel
+          - name: Status
+            icon: mdi:thermometer
+            path: /fifi-panel/status
+          - name: Power
+            icon: mdi:battery-charging
+            path: /fifi-panel/power
+          - name: Level
+            icon: mdi:car-brake-parking
+            path: /fifi-panel/level
+        columns: 4
+        vertical: true
+        tiles:
+          - entity: switch.fifi_board_a_water_pump
+            name: Pump
+            icon: mdi:water-pump
+            color: blue
+          - entity: sensor.fifi_fifi_board_b_fresh_water_level
+            name: Fresh
+            icon: mdi:water
+            color: blue
+            decimals: 0
+            always_coloured: true
+            warn_below: 15
+            secondary_entity: sensor.fifi_fifi_board_b_fresh_water_volume
+            secondary_decimals: 0
+            secondary_prefix: 'Litres: '
+          - entity: sensor.fifi_fifi_board_a_grey_water_level
+            name: Grey
+            icon: mdi:water-opacity
+            color: grey
+            decimals: 0
+            always_coloured: true
+            warn_above: 80
+          - entity: sensor.renogy_dcc_renogy_solar_power
+            name: Solar
+            icon: mdi:solar-power-variant
+            color: amber
+            decimals: 0
+            always_coloured: true
+            secondary_entity: sensor.renogy_dcc_renogy_daily_power_generation
+            secondary_decimals: 2
+          - kind: battery
+            name: Battery
+            icon: mdi:battery
+            color: green
+            soc: sensor.dp04s007l4s200a_battery
+            current: sensor.fifi_renogy_shunt300_renogy_shunt_current
+            capacity_ah: 300
+            warn_below: 25
+          - entity: sensor.fifi_renogy_shunt300_renogy_shunt_power
+            name: Power
+            icon: mdi:flash
+            color: orange
+            decimals: 0
+            always_coloured: true
+            secondary_entity: sensor.fifi_renogy_shunt300_renogy_shunt_current
+            secondary_decimals: 1
+          - entity: sensor.fifi_renogy_shunt300_renogy_shunt_voltage
+            name: Voltage
+            icon: mdi:car-battery
+            color: green
+            decimals: 2
+            always_coloured: true
+            secondary_entity: sensor.battery_charge_status
+          - entity: sensor.renogy_dcc_renogy_alternator_power
+            name: Alternator
+            icon: mdi:car-battery
+            color: blue
+            decimals: 0
+            always_coloured: true
+            secondary_entity: sensor.renogy_dcc_renogy_alternator_current
+            secondary_decimals: 1
+  - title: Level
+    path: level
+    icon: mdi:car-brake-parking
+    type: panel
+    subview: true
+    cards:
+      - type: custom:fifi-level-card
+        title: Fifi Level
+        pitch: sensor.fifi_fifi_board_b_van_pitch_front_back
+        roll: sensor.fifi_fifi_board_b_van_roll_left_right
+        status: sensor.fifi_fifi_board_b_level_status
+        tolerance: number.fifi_fifi_board_b_level_tolerance
+        active: switch.fifi_fifi_board_b_levelling_active
+        calibrate: button.fifi_fifi_board_b_calibrate_level_here
+        side_image: /local/fifi/fifi-side.png
+        front_image: /local/fifi/fifi-front.png
+        back_path: /fifi-panel/panel
+        exaggerate: 2
